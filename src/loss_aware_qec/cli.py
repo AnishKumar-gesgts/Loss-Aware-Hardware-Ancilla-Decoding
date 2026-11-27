@@ -1,4 +1,4 @@
-"""Command-line interface for running a loss-probability sweep."""
+"""CLI: sweep loss probabilities and print both decoders' metrics."""
 
 from argparse import ArgumentParser
 from collections.abc import Sequence
@@ -27,11 +27,11 @@ def build_parser() -> ArgumentParser:
         type=float,
         nargs="+",
         default=[0.0, 0.1, 0.2, 0.3, 0.5, 0.8],
-        help="one or more per-qubit amplitude-damping probabilities",
+        help="per-qubit damping probabilities to sweep",
     )
-    parser.add_argument("--false-positive", type=float, default=0.01)
-    parser.add_argument("--false-negative", type=float, default=0.01)
-    parser.add_argument("--shots", type=int, default=5_000, help="shots per input")
+    parser.add_argument("--false-positive", type=float, default=0.01, help="sensor reads 1 when 0")
+    parser.add_argument("--false-negative", type=float, default=0.01, help="sensor reads 0 when 1")
+    parser.add_argument("--shots", type=int, default=5_000, help="shots per logical input")
     parser.add_argument("--seed", type=int, default=7)
     return parser
 

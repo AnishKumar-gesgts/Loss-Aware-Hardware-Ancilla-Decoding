@@ -1,24 +1,17 @@
-"""Experiment runner and metrics for standard and loss-aware decoding."""
+"""Run the memory experiment and score both decoders."""
 
 from dataclasses import dataclass
-from types import MappingProxyType
-from typing import Mapping
 
 from qiskit import transpile
 from qiskit_aer import AerSimulator
 
-from .circuit import (
-    NUM_DATA_QUBITS,
-    NUM_SENSOR_QUBITS,
-    build_memory_circuit,
-    build_sensor_noise_model,
-)
+from .circuit import NUM_DATA_QUBITS, build_memory_circuit, build_sensor_noise_model
 from .decoders import loss_aware_decode, majority_decode
 
 
 @dataclass(frozen=True)
 class ExperimentConfig:
-    """Parameters for one balanced logical-memory benchmark."""
+    """One benchmark point: loss rate, sensor readout error, shots, seed."""
 
     loss_probability: float = 0.2
     false_positive_probability: float = 0.01
@@ -26,22 +19,10 @@ class ExperimentConfig:
     shots_per_input: int = 5_000
     seed: int = 7
 
-    def __post_init__(self) -> None:
-        for name in (
-            "loss_probability",
-            "false_positive_probability",
-            "false_negative_probability",
-        ):
-            value = getattr(self, name)
-            if not 0.0 <= value <= 1.0:
-                raise ValueError(f"{name} must be between 0 and 1")
-        if self.shots_per_input <= 0:
-            raise ValueError("shots_per_input must be positive")
-
 
 @dataclass(frozen=True)
 class DecoderMetrics:
-    """Outcome totals for a decoder."""
+    """Shot totals for one decoder; abstain = returned None."""
 
     correct: int
     incorrect: int
@@ -53,17 +34,17 @@ class DecoderMetrics:
 
     @property
     def success_rate(self) -> float:
-        """Correct trials divided by all trials; abstentions count as failures."""
+        """correct / all shots (abstain counts as failure)."""
         return self.correct / self.total
 
     @property
     def coverage(self) -> float:
-        """Fraction of trials on which the decoder returned a value."""
+        """Fraction of shots that got a decoded value."""
         return (self.correct + self.incorrect) / self.total
 
     @property
     def conditional_accuracy(self) -> float | None:
-        """Accuracy among non-abstained trials."""
+        """correct / decoded shots; None if nothing decoded."""
         decoded = self.correct + self.incorrect
         return self.correct / decoded if decoded else None
 
@@ -73,26 +54,17 @@ class ExperimentResult:
     config: ExperimentConfig
     standard: DecoderMetrics
     loss_aware: DecoderMetrics
-    counts_by_input: Mapping[int, Mapping[str, int]]
+    counts_by_input: dict[int, dict[str, int]]  # logical value -> Qiskit counts
 
 
 def parse_measurement(outcome: str) -> tuple[tuple[int, ...], tuple[int, ...]]:
-    """Convert Qiskit's high-to-low classical string into data and flag tuples."""
-    compact = outcome.replace(" ", "")
-    expected_length = NUM_DATA_QUBITS + NUM_SENSOR_QUBITS
-    if len(compact) != expected_length or any(bit not in "01" for bit in compact):
-        raise ValueError(f"expected a {expected_length}-bit measurement, got {outcome!r}")
-
-    low_to_high = tuple(int(bit) for bit in reversed(compact))
-    return (
-        low_to_high[:NUM_DATA_QUBITS],
-        low_to_high[NUM_DATA_QUBITS:],
-    )
+    """Qiskit count key -> (data bits c0-c2, loss flags c3-c5)."""
+    # Qiskit keys are c5..c0 (high to low), so reverse to index by qubit.
+    bits = tuple(int(bit) for bit in reversed(outcome.replace(" ", "")))
+    return bits[:NUM_DATA_QUBITS], bits[NUM_DATA_QUBITS:]
 
 
-def _score(
-    counts_by_input: Mapping[int, Mapping[str, int]], loss_aware: bool
-) -> DecoderMetrics:
+def _score(counts_by_input: dict[int, dict[str, int]], loss_aware: bool) -> DecoderMetrics:
     correct = incorrect = abstained = 0
     for logical_value, counts in counts_by_input.items():
         for outcome, frequency in counts.items():
@@ -112,7 +84,7 @@ def _score(
 
 
 def run_experiment(config: ExperimentConfig = ExperimentConfig()) -> ExperimentResult:
-    """Simulate equally many logical-zero and logical-one memory trials."""
+    """Run logical 0 and logical 1 (equal shots), then score both decoders."""
     simulator = AerSimulator(
         noise_model=build_sensor_noise_model(
             config.false_positive_probability,
@@ -120,23 +92,21 @@ def run_experiment(config: ExperimentConfig = ExperimentConfig()) -> ExperimentR
         )
     )
 
-    counts_by_input: dict[int, Mapping[str, int]] = {}
+    counts_by_input: dict[int, dict[str, int]] = {}
     for logical_value in (0, 1):
         circuit = build_memory_circuit(logical_value, config.loss_probability)
         compiled = transpile(circuit, simulator, optimization_level=0)
+        # Seed differs per input so the two runs are independent but reproducible.
         result = simulator.run(
             compiled,
             shots=config.shots_per_input,
             seed_simulator=config.seed + logical_value,
         ).result()
-        counts_by_input[logical_value] = MappingProxyType(
-            dict(result.get_counts(compiled))
-        )
+        counts_by_input[logical_value] = dict(result.get_counts(compiled))
 
-    readonly_counts = MappingProxyType(counts_by_input)
     return ExperimentResult(
         config=config,
-        standard=_score(readonly_counts, loss_aware=False),
-        loss_aware=_score(readonly_counts, loss_aware=True),
-        counts_by_input=readonly_counts,
+        standard=_score(counts_by_input, loss_aware=False),
+        loss_aware=_score(counts_by_input, loss_aware=True),
+        counts_by_input=counts_by_input,
     )

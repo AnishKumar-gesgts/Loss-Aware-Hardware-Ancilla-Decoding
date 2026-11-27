@@ -1,4 +1,4 @@
-"""Loss-aware decoding for a three-qubit repetition memory."""
+"""3-qubit repetition memory with loss sensors: majority vs loss-aware decoding."""
 
 from .decoders import loss_aware_decode, majority_decode
 from .experiment import (

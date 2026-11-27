@@ -1,5 +1,3 @@
-import pytest
-
 from loss_aware_qec.experiment import (
     ExperimentConfig,
     parse_measurement,
@@ -40,9 +38,3 @@ def test_certain_loss_exposes_the_difference_between_decoders():
     assert result.loss_aware.success_rate == 0.5
     assert result.loss_aware.coverage == 0.5
     assert result.loss_aware.conditional_accuracy == 1.0
-
-
-@pytest.mark.parametrize("field", ["loss_probability", "false_negative_probability"])
-def test_invalid_probabilities_are_rejected(field):
-    with pytest.raises(ValueError):
-        ExperimentConfig(**{field: 1.1})
